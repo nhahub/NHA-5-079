@@ -112,11 +112,11 @@ _TEXT = {
         "con_kpis": ("إجمالي سجلات الأحراز", "إجمالي وزن المخدرات", "القيمة المالية الوسيطة المصرح بها"),
         "con_cat_h": "توزيع الأحراز والمضبوطات حسب الفئة (عدد السجلات)",
         "con_drug_h": "أبرز المواد المخدرة المضبوطة حسب الوزن الموحّد (كجم / طن)",
-        "con_note": "تحذير منهجي ضد التضخيم (Anti-Fanout): الأرقام الرئيسية للبيانات والموقوفين تحسب من جدول الحقائق فقط، بينما تحسب كميات المضبوطات من جدول الجسر (bridge_incident_item) منفصلًا بعد توحيد الجرام والكيلو والطن (288 سجلًا مصححًا).",
-        "dq_funnel_h": "حوكمة وجودة البيانات (Silver -> Gold)",
+        "con_note": "تحذير منهجي ضد التضخيم (Anti-Fanout): الأرقام الرئيسية للبيانات والموقوفين تحسب من جدول الحقائق فقط، بينما تحسب كميات المضبوطات من جدول الجسر (bridge_incident_item) منفصلًا بعد توحيد الجرام والكيلو والطن ({units:,} سجلًا مصححًا).",
+        "dq_funnel_h": "حوكمة وجودة البيانات (Silver → Gold)",
         "dq_checks_h": "نتائج اختبارات الجودة الحية على قاعدة البيانات",
-        "dq_unit_h": "عينات توحيد أوزان المخدرات (معالجة 288 خطأ وحدة بين الجرام والطن)",
-        "dq_fin_h": "عينات إصلاح الفواصل العشرية العربية (معالجة 15 رقمًا متطرفًا وتصفير 1,445 صفرًا وهميًا)",
+        "dq_unit_h": "عينات توحيد أوزان المخدرات (معالجة {units:,} خطأ وحدة بين الجرام والطن)",
+        "dq_fin_h": "عينات إصلاح الفواصل العشرية العربية (معالجة {fin:,} رقمًا متطرفًا · 0 أصفار وهمية في الطبقة الذهبية)",
         "led_sort_label": "ترتيب السجل",
         "led_sorts": {
             "date_desc": "الأحدث أولًا",
@@ -200,11 +200,11 @@ _TEXT = {
         "con_kpis": ("Seized Item Records · سجلات الأحراز", "Narcotics Mass · وزن المخدرات", "Median Stated EGP · الوسيط المالي"),
         "con_cat_h": "Seizures by Category (Record Count) · تصنيفات المضبوطات",
         "con_drug_h": "Top Narcotics by Standardized Mass · أبرز المخدرات بالوزن",
-        "con_note": "Anti-fanout design: release counts & arrests stay strictly at fact_incident grain while item mass comes independently from bridge_incident_item (288 unit-corrected rows).",
-        "dq_funnel_h": "Silver -> Gold Pipeline Governance · حوكمة جودة البيانات",
+        "con_note": "Anti-fanout design: release counts & arrests stay strictly at fact_incident grain while item mass comes independently from bridge_incident_item ({units:,} unit-corrected rows).",
+        "dq_funnel_h": "Silver → Gold Pipeline Governance · حوكمة جودة البيانات",
         "dq_checks_h": "Live Warehouse Audit Checks · اختبارات الجودة الحية",
-        "dq_unit_h": "Unit Normalization Samples (288 rows fixed: g / kg / ton) · عينات توحيد الأوزان",
-        "dq_fin_h": "Arabic Decimal-Comma Repairs (15 outliers fixed, 1,445 fake zeros nullified) · عينات تصحيح القيم المالية",
+        "dq_unit_h": "Unit Normalization Samples ({units:,} rows fixed: g / kg / ton) · عينات توحيد الأوزان",
+        "dq_fin_h": "Arabic Decimal-Comma Repairs ({fin:,} outliers fixed · 0 fake zeros in Gold) · عينات تصحيح القيم المالية",
         "led_sort_label": "Sort Order · الترتيب",
         "led_sorts": {
             "date_desc": "الأحدث · Newest",
@@ -958,7 +958,7 @@ def main() -> None:
                 theme=None,
             )
 
-        st.caption(txt["con_note"])
+        st.caption(txt["con_note"].format(units=audit["unit_corrected_rows"]))
 
     # ---------------- TAB 5: DATA QUALITY & PIPELINE AUDIT ----------------
     with tab_dq:
@@ -968,7 +968,7 @@ def main() -> None:
             ("Silver → Gold (الأحراز)" if is_ar else "Silver → Gold Items", f"{audit['silver_items']:,} → {audit['gold_items']:,}", "سجلات جدول الجسر النظيفة" if is_ar else "Verified bridge rows", "teal"),
             ("تصحيح وحدات الوزن" if is_ar else "Unit Repairs", f"{audit['unit_corrected_rows']:,}", "جرام / كجم / طن" if is_ar else "g / kg / metric ton normalized", "ochre"),
             ("إصلاح الفواصل العشرية" if is_ar else "Comma Outlier Repairs", f"{audit['fin_corrected_rows']:,}", "تضخم تاريخي مصحح" if is_ar else "Arabic decimal-comma fixes", ""),
-            ("أصفار مالية محولة لـ NULL" if is_ar else "Fake Zeros Nullified", f"{audit['silver_fake_zeros']:,}", "تمييز غير المعلن عن الصفر" if is_ar else "Zeroes coerced to NULL", ""),
+            ("بيانات بقيمة مالية مصرحة" if is_ar else "Stated Financial Cases", f"{audit['fin_stated_rows']:,}", f"{audit['zero_financials']:,} أصفار وهمية في الطبقة الذهبية" if is_ar else f"{audit['zero_financials']:,} fake zeros in Gold", ""),
         ]
         dq_html = "".join(_kpi_html(lbl, val, sub, tone=tone) for lbl, val, sub, tone in dq_cards)
         st.markdown(f'<div class="kpi-grid">{dq_html}</div>', unsafe_allow_html=True)
@@ -1015,7 +1015,7 @@ def main() -> None:
 
         s1, s2 = st.columns(2)
         with s1:
-            st.subheader(txt["dq_unit_h"])
+            st.subheader(txt["dq_unit_h"].format(units=audit["unit_corrected_rows"]))
             u_df = audit["unit_samples"].copy()
             u_df.columns = (
                 ["معرف السجل", "الكمية الأصلية", "الوحدة الأصلية", "الوزن الذهبي (كجم)", "عنوان البيان"]
@@ -1024,7 +1024,7 @@ def main() -> None:
             )
             st.dataframe(u_df, width="stretch", hide_index=True)
         with s2:
-            st.subheader(txt["dq_fin_h"])
+            st.subheader(txt["dq_fin_h"].format(fin=audit["fin_corrected_rows"]))
             f_df = audit["fin_samples"].copy()
             f_df.columns = (
                 ["معرف الواقعة", "القيمة قبل الإصلاح", "القيمة الذهبية (ج.م)", "عنوان البيان"]
