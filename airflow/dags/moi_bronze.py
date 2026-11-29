@@ -3,7 +3,7 @@ moi_bronze  -  scrape new MOI crime news -> bronze.raw_news
 
   ensure_tables -> scrape -> validate -> load_bronze  (emits Asset `bronze_raw_news`)
 
-Runs every day 06:00 Cairo time. The asset event at the end triggers `moi_silver`.
+Runs every day 22:00 Cairo time. The asset event at the end triggers `moi_extract`.
 """
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def moi_bronze():
     @task
     def ensure_tables():
         from moi_lib.db import run_sql_file
-        run_sql_file("bronze_silver_ddl.sql")
+        run_sql_file("bronze_staging_ddl.sql")
 
     @task(execution_timeout=pendulum.duration(minutes=30))
     def scrape() -> list[dict]:
