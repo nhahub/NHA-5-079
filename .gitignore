@@ -29,3 +29,8 @@ bronze_crime_news.json
 .DS_Store
 Thumbs.db
 *:Zone.Identifier
+# airflow (generated / secrets)
+airflow/.env
+airflow/logs/
+airflow/config/
+airflow/plugins/
