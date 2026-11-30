@@ -68,12 +68,47 @@ def moi_gold():
         silver, gold = q("SELECT count(*) FROM silver.fact_incident"), q("SELECT count(*) FROM gold.fact_incident")
         counts = {t: q(f"SELECT count(*) FROM gold.{t}") for t in
                   ("dim_date", "dim_location", "dim_crime_type", "dim_event", "dim_item", "bridge_incident_item")}
+        leaks = q(
+            "SELECT count(*) FROM gold.fact_incident f "
+            "JOIN gold.dim_event e ON f.event_key = e.event_key "
+            "WHERE e.event_type IN ('administrative', 'rumor_denial')"
+        )
+        dup_news = q("SELECT count(*) - count(DISTINCT news_key) FROM gold.fact_incident")
+        raw_units = q(
+            "SELECT count(*) FROM gold.bridge_incident_item "
+            "WHERE unit_clean IN ('كيلو جرام', 'كج', 'كيلو غرام', 'كيلوغرام', 'كغ', 'غرام', 'وحدة')"
+        )
+        max_drug_kg = float(
+            q(
+                "SELECT COALESCE(MAX(b.quantity_kg), 0) FROM gold.bridge_incident_item b "
+                "JOIN gold.dim_item i ON b.item_key = i.item_key WHERE i.item_category = 'drugs'"
+            )
+        )
+        zero_fin = q("SELECT count(*) FROM gold.fact_incident WHERE financial_value = 0")
+        max_fin = float(q("SELECT COALESCE(MAX(financial_value), 0) FROM gold.fact_incident"))
+
         problems = []
-        if gold == 0 or gold > silver:
-            problems.append(f"gold fact rows ({gold}) must be between 1 and silver rows ({silver})")
+        if gold < 1500 or gold > silver:
+            problems.append(f"gold fact rows ({gold}) must be between 1500 and silver rows ({silver})")
         if q("SELECT count(*) FROM gold.fact_incident WHERE date_key IS NULL OR news_key IS NULL"):
             problems.append("gold fact rows with NULL date/news key")
-        print(f"gold check: silver_fact={silver} gold_fact={gold} (filtered {silver - gold} non-criminal) {counts} problems={problems}")
+        if leaks:
+            problems.append(f"{leaks} administrative/rumor_denial leak rows in gold.fact_incident")
+        if dup_news:
+            problems.append(f"{dup_news} duplicate news_key rows in gold.fact_incident")
+        if raw_units:
+            problems.append(f"{raw_units} unnormalized unit_clean rows in gold.bridge_incident_item")
+        if max_drug_kg >= 50000:
+            problems.append(f"drug quantity_kg outlier ({max_drug_kg:,.2f} >= 50,000 kg)")
+        if zero_fin:
+            problems.append(f"{zero_fin} fake-zero financial_value rows in gold.fact_incident")
+        if max_fin >= 5_000_000_000:
+            problems.append(f"financial_value outlier ({max_fin:,.0f} >= 5B EGP)")
+
+        print(
+            f"gold check: silver_fact={silver} gold_fact={gold} (filtered {silver - gold} non-criminal) "
+            f"max_drug_kg={max_drug_kg:,.2f} max_fin={max_fin:,.0f} {counts} problems={problems}"
+        )
         if problems:
             raise AirflowFailException("; ".join(problems))
 
