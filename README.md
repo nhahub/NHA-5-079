@@ -302,7 +302,7 @@ NHA-5-079/
 | **Omar Elhadidi** | [linkedin.com/in/omar-elhadidi-de](https://www.linkedin.com/in/omar-elhadidi-de/) |
 | **Mahmoud Ibrahim** | [linkedin.com/in/eng--mahmoud-ibrahim](https://www.linkedin.com/in/eng--mahmoud-ibrahim/) |
 | **Shahd Hagag** | [linkedin.com/in/shahd-hagag-92a3a1328](https://www.linkedin.com/in/shahd-hagag-92a3a1328/) |
-| **Sondos Ahmed Habiba** | [linkedin.com/in/sondos-ahmed-habiba](https://www.linkedin.com/in/sondos-ahmed-habiba/) |
+| **Sondos Ahmed** | [linkedin.com/in/sondos-ahmed-habiba](https://www.linkedin.com/in/sondos-ahmed-habiba/) |
 | **Konoz Nashaat** | [linkedin.com/in/konoznashaat](https://www.linkedin.com/in/konoznashaat/) |
 
 ---
