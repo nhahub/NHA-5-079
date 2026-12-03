@@ -1,838 +1,312 @@
-# 🇪🇬 MOI Crime News Data Pipeline
+<div align="center">
 
-> **From Unstructured Crime News → Reliable Data → Analytical Insights**
+# 🇪🇬 Egyptian MOI Crime Analytics Pipeline
 
-A production-minded Data Engineering project that ingests crime news
-from the **Ministry of Interior (MOI) News API**, stores raw data,
-transforms it into structured analytical data, loads it into
-**PostgreSQL using a Star Schema**, and exposes the results through
-**Power BI**.
+### From unstructured Arabic press releases to a structured analytical warehouse
 
-The architecture below is the project's **North Star**: every
-implementation decision should fit this design unless the team
-explicitly agrees to change the architecture.
+An end-to-end data engineering pipeline that collects crime-related articles from Egypt's Ministry of Interior website, extracts and structures information using an LLM, cleans and models the data in Azure PostgreSQL, and delivers interactive dashboards through Streamlit and Power BI to analyze reported crime across Egypt by type, location, and trends over time.
 
-------------------------------------------------------------------------
+<p>
+  <a href="https://egypt-crime-observatory.streamlit.app/">
+    <img src="https://img.shields.io/badge/Live_Demo-Open_Observatory-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white" alt="Live Demo">
+  </a>
+</p>
 
-## 🧭 North Star Architecture
+<p>
+  <img src="https://img.shields.io/badge/Python-3.11+-193657?logo=python&logoColor=white" alt="Python">
+  <img src="https://img.shields.io/badge/Apache_Airflow-3.3-017CEE?logo=apacheairflow&logoColor=white" alt="Airflow">
+  <img src="https://img.shields.io/badge/PostgreSQL-Azure-193657?logo=postgresql&logoColor=white" alt="PostgreSQL">
+  <img src="https://img.shields.io/badge/Groq-LLM-E5A33C?logoColor=white" alt="Groq">
+  <img src="https://img.shields.io/badge/Streamlit-Dashboard-FF4B4B?logo=streamlit&logoColor=white" alt="Streamlit">
+  <img src="https://img.shields.io/badge/Power_BI-Analytics-E5A33C?logo=powerbi&logoColor=black" alt="Power BI">
+</p>
 
-![North Star Architecture](docs/images/architecture-overview.png)
 
-### System Architecture
+</div>
 
-![System Architecture](docs/images/01-system-architecture.svg)
+---
 
-### Core idea
+<h2 align="center">Application Previews</h2>
 
-``` text
-MOI News API
-     │
-     ▼
-Python Ingestion
-     │
-     ▼
-Bronze — Raw Data
-     │
-     ▼
-PySpark / Python Transformation
-     │
-     ▼
-Silver — Structured Data
-     │
-     ▼
-PostgreSQL — Gold / Star Schema
-     │
-     ▼
-Power BI
-     │
-     ▼
-Analysts & Decision Makers
+<div align="center">
+  <img src="docs/images/streamlit_overview.png" width="48%" alt="Streamlit Observatory Overview">
+  <img src="docs/images/streamlit_geography.png" width="48%" alt="Streamlit Observatory Governorate Map">
+  <p><em>Left: Live Streamlit Overview (5 KPIs and Monthly Release Trajectory). Right: 27-Governorate Map and Rankings in <a href="https://egypt-crime-observatory.streamlit.app/">Egypt Crime Observatory</a>.</em></p>
+</div>
+
+---
+
+## 🧭 Navigation
+
+| Section | Contents |
+| --- | --- |
+| [Overview](#problem--outcome) | Problem statement and pipeline results |
+| [Architecture](#system-architecture) | End-to-end architecture and processing steps |
+| [Tech Stack](#tech-stack) | Tools and responsibilities |
+| [Engineering Decisions](#key-engineering-decisions) | Design tradeoffs and reasoning |
+| [Orchestration](#orchestration-airflow-33) | Scheduled + asset-triggered Airflow DAGs |
+| [Data Model](#data-model--gold-star-schema) | PostgreSQL schemas, ERD, grain, and anti-fanout |
+| [Data Quality](#data-quality-gate) | Six SQL checks, thresholds, and observed values |
+| [Dashboards](#dashboards) | Streamlit web app and Power BI dashboard |
+| [Setup](#how-to-run-locally) | Local setup and execution instructions |
+| [Structure](#repository-structure) | Repository directory layout |
+| [Limitations](#known-limitations--next-steps) | Current gaps and planned fixes |
+| [Team & Data Source](#team) | Contributors and source disclaimer |
+
+---
+
+## Problem & Outcome
+
+Egypt's Ministry of Interior (`moi.gov.eg`) publishes daily enforcement updates strictly as unstructured Arabic prose. Extracting structured facts with manual scripts or regex fails across Arabic spelling variations, mixed units (tons, kg, grams), multi-case campaigns vs. individual incidents, and non-criminal announcements.
+
+This pipeline automates scraping, LLM structuring, Arabic text cleaning, unit/currency repair, and dimensional modeling so dashboards query clean warehouse tables rather than raw articles.
+
+---
+
+## System Architecture
+
+<div align="center">
+  <img src="docs/images/moi_architecture.png" width="100%" alt="Egyptian MOI Crime Intelligence Architecture">
+  <p><em>End-to-end ingestion, LLM extraction, warehouse layers, orchestration, and serving architecture.</em></p>
+</div>
+
+### How Data Moves
+
+1. **Fetch (`moi_bronze`):** Runs daily at `22:00` Cairo time, compares article UUIDs against `bronze.raw_news`, and inserts only new raw Arabic text and UTC timestamps. Skips downstream runs cleanly when zero new articles exist.
+2. **Extract (`moi_extract`):** Triggered automatically after Bronze loads new rows. Sends up to `30` pending articles per run to Groq Cloud (`api.groq.com`, prompt `v4`) through a 1-slot pool (`groq_pool`) and upserts JSONB payloads into `staging.extracted_news`. Failing rows move to `staging.extraction_errors` and stop retrying after 3 attempts.
+3. **Normalize (`moi_silver`):** Triggered after Staging updates. Rebuilds `dw.*` relational tables from JSONB, runs [silver_clean.sql](airflow/dags/sql/silver_clean.sql) to normalize Arabic characters and governorates/police stations, and asserts exact row parity (`staging == dw == silver`).
+4. **Build Gold Star Schema (`moi_gold`):** Triggered after Silver validation. Executes [sql/build_gold.sql](sql/build_gold.sql) as database role `team` to filter non-criminal posts, repair Arabic comma/unit errors, and populate the 7-table `gold.*` schema.
+5. **Validate (`validate_gold`):** Executes 6 SQL assertions on Gold inside `moi_gold` before publishing the final Airflow Asset.
+6. **Serve:** Streamlit and Power BI read directly from the 7 `gold.*` tables with no raw Silver exposure.
+
+> **Hosting boundary:** Docker Compose runs **only** the local Apache Airflow 3.3 stack (API server, scheduler, DAG processor, Celery workers, triggerer, Redis, and Airflow's internal PostgreSQL 16 metadata DB). Groq inference and Azure Database for PostgreSQL (`moi_crimes`) are external cloud services accessed over HTTPS/TLS.
+
+---
+
+## Tech Stack
+
+| Layer | Tool | What It Does |
+| --- | --- | --- |
+| Ingestion & Scraping | Python 3.11+, `requests`, BeautifulSoup | Fetches MOI API pages incrementally and scrapes full Arabic article text |
+| LLM Structuring | Groq API (`openai/gpt-oss-120b` via OpenAI SDK) | Extracts incidents, locations, crime types, and seized items from Arabic text |
+| Data Warehouse | Azure Database for PostgreSQL (`moi_crimes`) | Stores Bronze, Staging, DW, Silver, and Gold Star Schema tables over SSL |
+| Orchestration | Apache Airflow 3.3.2 (`CeleryExecutor`, Redis) | Four-DAG pipeline: scheduled ingestion plus asset-triggered downstream DAGs |
+| Containers | Docker Compose | Hosts the local Airflow cluster and worker dependencies cleanly |
+| Quality Checks | Python + SQL (`validate_gold()` & `pytest`) | Runs 6 data quality assertions on Gold before serving BI layers |
+| Web Observatory | Streamlit + Plotly | Live bilingual (Arabic RTL / English) analytics app |
+| BI Reporting | Power BI | Direct 7-table Star Schema model across 4 Arabic pages |
+
+---
+
+## Key Engineering Decisions
+
+- **LLM extraction instead of regex:** Arabic press releases vary in phrasing, punctuation, and how drugs, locations, and suspect roles appear. Structured LLM prompting (`v4`) plus schema checks handles phrasing variety far more reliably than regex rules.
+- **Raw text in `bronze` + JSONB in `staging` before relational unpacking:** Saving raw articles in `bronze.raw_news` and raw LLM JSON in `staging.extracted_news` lets us rebuild SQL normalization or re-run failed records without re-scraping `moi.gov.eg`.
+- **Separate bridge table (`bridge_incident_item`) for seizures:** A single MOI release frequently lists multiple seized narcotics, weapons, or vehicles. Isolating items in a bridge table prevents join multiplication on arrest counts, deaths, and EGP values.
+- **Four-DAG Airflow pipeline (scheduled ingestion + asset-triggered downstream):** Separating fetch, LLM extraction, Silver cleaning, and Gold modeling isolates failure boundaries—for instance, hitting Groq's daily free limit skips remaining articles cleanly without corrupting Bronze or Silver.
+- **PostgreSQL SQL transforms instead of Spark:** On the current dataset (`2,095` Silver releases / `4,381` seized item rows), rebuilding Silver and Gold in PostgreSQL SQL completes in under a second (`~0.2–0.5s` observed) without cluster overhead.
+
+---
+
+## Orchestration (Airflow 3.3)
+
+Four-DAG Apache Airflow pipeline combining scheduled daily ingestion with asset-triggered downstream processing:
+
+```mermaid
+flowchart LR
+    Cron["Daily Cron<br/>22:00 Cairo"] --> D1["1. moi_bronze<br/>Scrape to bronze.raw_news"]
+    D1 -->|Asset: bronze_raw_news| D2["2. moi_extract<br/>Groq API to staging.extracted_news"]
+    D2 -->|Asset: staging_extracted_news| D3["3. moi_silver<br/>dw.* to silver.*"]
+    D3 -->|Asset: silver_clean_star| D4["4. moi_gold<br/>build_gold.sql + 6 checks"]
 ```
 
-**Important:** NGINX is intentionally **not part of this architecture**.
-The pipeline does not need a reverse proxy to solve its core
-data-engineering problem.
+| DAG | Trigger | Input -> Output | Behavior |
+| --- | --- | --- | --- |
+| [`moi_bronze`](airflow/dags/moi_bronze.py) | Daily cron `0 22 * * *` (Cairo) | `moi.gov.eg` -> `bronze.raw_news` | Skips known IDs (`ON CONFLICT DO NOTHING`); raises `AirflowSkipException` on empty days |
+| [`moi_extract`](airflow/dags/moi_extract.py) | Asset `bronze_raw_news` | `bronze.raw_news` -> `staging.extracted_news` | Caps at `30`/run, 1-slot `groq_pool`, skips cleanly on Groq daily limit, dead-letters after 3 fails |
+| [`moi_silver`](airflow/dags/moi_silver.py) | Asset `staging_extracted_news` | `staging` -> `dw.*` -> `silver.*` | Runs `dw_rebuild.sql` + `silver_clean.sql`, checks `staging == dw == silver` counts, grants `SELECT` to `team` |
+| [`moi_gold`](airflow/dags/moi_gold.py) | Asset `silver_clean_star` | `silver.*` -> `gold.*` | Runs [sql/build_gold.sql](sql/build_gold.sql) as role `team` and fails the run if any Gold assertion fails |
 
-------------------------------------------------------------------------
+---
 
-# 🏗️ Architecture Layers
+## Data Model & Gold Star Schema
 
-## 1. Data Source Layer
+Data moves across five PostgreSQL schemas with separate role permissions (`moi_crime` owns raw through Silver and grants `SELECT` on Silver; `team` owns Gold and powers read-only dashboards):
 
-### Ministry of Interior News API
+| Schema | Owner Role | Purpose |
+| --- | --- | --- |
+| `bronze` | `moi_crime` | Raw Arabic text, URLs, and UTC timestamps (`raw_news`, UUID PK) |
+| `staging` | `moi_crime` | Groq JSONB payloads (`extracted_news`) and quarantined errors (`extraction_errors`) |
+| `dw` | `moi_crime` | Initial 11-table relational unpack of staging JSON |
+| `silver` | `moi_crime` | Cleaned 11-table relational schema with normalized Arabic text and locations |
+| `gold` | `team` | Curated 7-table Star Schema filtered strictly to criminal press releases |
 
-The primary source is the MOI news API.
+<div align="center">
+  <img src="docs/images/gold_star_schema.png" width="100%" alt="Gold Layer Star Schema ERD">
+  <p><em>Seven-table Gold Star Schema: <code>fact_incident</code>, <code>bridge_incident_item</code>, and five conformed dimensions.</em></p>
+</div>
 
-**Responsibilities** - Fetch news pages - Handle pagination - Receive
-JSON responses - Preserve source information - Detect failed/empty
-responses
+### Grain, Dimensions, and Anti-Fanout Rule
 
-**Output**
+- **Fact table (`gold.fact_incident`, `1,829` rows):** Grain is **one row per verified criminal MOI press release** (`1:1` unique `news_key`, filtered to `is_criminal_incident = TRUE` and excluding `administrative` and `rumor_denial` event types). Holds casualty/arrest counts and cleaned `financial_value` (`is_financial_corrected`).
+- **Bridge table (`gold.bridge_incident_item`, `4,381` rows):** Grain is **one seized item row per press release**. Converts Arabic tons/kg/grams into standardized `quantity_kg` and flags repairs with `is_unit_corrected`.
+- **Dimensions (`5` tables):** `dim_date` (`517` rows), `dim_location` (`433` rows with `police_station_clean`), `dim_event` (`7` rows), `dim_item` (`1,196` rows, joined via the bridge only), and `dim_crime_type` (`1,781` rows).
+  - *Note on `dim_crime_type` cardinality:* While `crime_category` uses a controlled classification (mapped cleanly into 6 core Arabic categories + category codes in Silver), `dim_crime_type` inherits unique combinations of `(crime_category, crime_subcategory, crime_type)` including granular Arabic subcategories from `dw.dim_crime_type` and secondary offenses (`1,781` rows across `2,095` releases).
+- **Anti-fanout rule:** Because `fact_incident` -> `bridge_incident_item` is `1 : N`, release counts, arrests, deaths, and EGP values must always be summed from `gold.fact_incident` alone without joining `gold.bridge_incident_item`.
 
-``` text
-Raw JSON
+---
+
+## Data Quality Gate
+
+Six SQL checks run both automatically at the end of `moi_gold` inside [`validate_gold()`](airflow/dags/moi_gold.py) and via `pytest` in [`tests/test_gold_quality.py`](tests/test_gold_quality.py):
+
+| Check | What It Verifies | Enforced Threshold | Observed Live Value (`2026-12-01`) |
+| --- | --- | --- | --- |
+| Gold completeness | Gold fact rows sit within expected bounds with zero NULL keys | `>= 1,500` and `<=` Silver count | `1,829` rows, `0` NULL `date_key`/`news_key` |
+| Non-criminal leaks | Zero `administrative` or `rumor_denial` rows in `gold.fact_incident` | `== 0` | `0` leaks |
+| Grain uniqueness | Every `news_key` appears once in `gold.fact_incident` | `0` duplicates | `0` duplicates |
+| Unit normalization | Unnormalized Arabic unit spellings eliminated from `unit_clean` | `0` raw variants | `0` raw variants |
+| Weight outliers | Drug `quantity_kg` free of 1,000x ton/gram errors | `< 50,000 kg` per item row | Max `4,000.00 kg` |
+| Financial cleanup | No fake-zero EGP rows and no billion-scale Arabic comma errors | `0` zeros and `< 5,000,000,000 EGP` | `0` zeros, max `1.4B EGP` |
+
+> **Scope of validation:** Here, "verified" means a press release passed automated criminal-event classification (`is_criminal_incident = TRUE`, excluding `administrative` and `rumor_denial`) and SQL quality checks—not independent field verification of police reports.
+
+---
+
+## Dashboards
+
+### 1. Streamlit Live Observatory
+- **Live URL:** [https://egypt-crime-observatory.streamlit.app/](https://egypt-crime-observatory.streamlit.app/)
+- **Source:** [dashboard/app.py](dashboard/app.py), [dashboard/db.py](dashboard/db.py), [dashboard/charts.py](dashboard/charts.py), [dashboard/labels.py](dashboard/labels.py)
+- **What it includes:**
+  - Arabic RTL and Bilingual (`AR · EN`) toggle across 6 tabs: Overview, Geography, Operations, Contraband, Data Quality, and Case Dossier.
+  - Scope filter separating single-incident releases from multi-case enforcement campaigns (`is_aggregate_report`).
+  - Interactive 27-governorate map, monthly trends, lethality rates across event types, and case search with links back to source releases.
+  - Executes two separate cached queries (`load_incidents` and `load_items`, `ttl=600s`) so item rows never double-count release or arrest metrics.
+
+### 2. Power BI Executive Dashboard
+- Connects directly to all 7 `gold.*` tables in Azure PostgreSQL across 4 Arabic report pages backed by a dedicated DAX measures folder.
+
+---
+
+## How to Run Locally
+
+### 1. Environment Setup
+
+```bash
+git clone https://github.com/nhahub/NHA-5-079.git
+cd NHA-5-079
+
+python -m venv .venv
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+# Linux / macOS: source .venv/bin/activate
+pip install -r requirements.txt
+
+cp .env.example .env
+# Populate PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD, PGSSLMODE
 ```
 
-The source should be treated as **external and unreliable**: network
-failures, malformed responses, duplicated records, schema changes, and
-missing fields are all possible.
+### 2. Rebuild Gold & Run Quality Tests
 
-------------------------------------------------------------------------
+> [!WARNING]
+> **Database rebuild warning:** `sql/build_gold.sql` runs `DROP TABLE IF EXISTS gold.* CASCADE` and rebuilds all 7 Gold tables cleanly from `silver.*`. Always point `.env` at a **development or test database** before testing schema or SQL edits so you do not overwrite production analytics tables during live dashboard traffic.
 
-## 2. Ingestion Layer
-
-### Python Scraper / API Client
-
-Python is responsible for interacting with the API.
-
-``` text
-API
- │
- ├── requests
- ├── pagination
- ├── timeout handling
- ├── retries
- ├── response validation
- └── raw-data serialization
+```bash
+python src/run_gold.py
+pytest tests/ -v
 ```
 
-The ingestion service should **not perform heavy analytical
-transformations**.
+### 3. Launch the Streamlit Observatory Locally
 
-Its job is to acquire and preserve data reliably.
-
-### Bronze Storage
-
-The first storage layer keeps the data close to its original form.
-
-``` text
-Bronze
-├── raw JSON
-├── ingestion metadata
-├── source information
-└── partitioned by date
+```bash
+streamlit run dashboard/app.py
 ```
 
-Why?
+### 4. Run the Airflow Stack (Docker Compose)
 
-Because transforming data immediately and throwing away the original
-payload makes debugging much harder.
+Detailed Airflow setup instructions live in [airflow/README.md](airflow/README.md). Quick start:
 
-If a transformation produces a wrong result, Bronze gives us the
-original input needed to reproduce the problem.
-
-------------------------------------------------------------------------
-
-# 3. Orchestration Layer
-
-## Apache Airflow
-
-![Airflow DAG](docs/images/05-airflow-dag.svg)
-
-Airflow is the **orchestrator**, not the processing engine.
-
-It controls **when** tasks run and **in what order** they run.
-
-### Example DAG
-
-``` text
-Start
-  ↓
-Ingest API
-  ↓
-Validate + Bronze
-  ↓
-Transform
-  ↓
-Silver
-  ↓
-PostgreSQL Gold
-  ↓
-Data Quality Checks
-  ↓
-End
+```bash
+cd airflow
+docker compose up -d --build
 ```
 
-### Airflow responsibilities
-
--   Scheduling
--   Task dependencies
--   Retries
--   Failure handling
--   Monitoring
--   Logging
--   Data pipeline coordination
-
-### Why Airflow?
-
-Because the pipeline is not simply:
-
-``` python
-run_everything()
-```
-
-It is a sequence of dependent data operations that should be observable
-and recoverable.
-
-------------------------------------------------------------------------
-
-# 4. Processing & Transformation Layer
-
-## PySpark + Python
-
-This layer converts raw news into structured crime data.
-
-### Processing responsibilities
-
--   Cleaning
--   Parsing
--   Normalization
--   Crime extraction
--   Date extraction
--   Location extraction
--   Crime-type classification/extraction
--   Victim/suspect extraction
--   Schema enforcement
--   Data-quality validation
-
-Example:
-
-``` text
-Raw News
-   ↓
-Cleaning
-   ↓
-Parsing
-   ↓
-Crime Information Extraction
-   ↓
-Normalization
-   ↓
-Structured Record
-```
-
-### Why PySpark?
-
-The project may start with a relatively small dataset, but the
-architecture is designed around distributed processing concepts.
-
-That said:
-
-> **PySpark should not be used just because it is popular.**
-
-If a transformation is trivial and Python is sufficient, Python is
-perfectly acceptable. PySpark becomes valuable when the data volume or
-transformation workload justifies distributed processing.
-
-------------------------------------------------------------------------
-
-# 5. Silver Data Layer
-
-The Silver layer contains **clean, structured, validated data**.
-
-Recommended format:
-
-``` text
-Parquet
-```
-
-or, if the project later requires transactional table behavior:
-
-``` text
-Delta
-```
-
-### Bronze vs Silver
-
-  Layer    Purpose                    Example
-  -------- -------------------------- ------------------------
-  Bronze   Preserve raw source data   Raw JSON
-  Silver   Clean + structured data    Parquet
-  Gold     Analytical model           PostgreSQL Star Schema
-
-This separation prevents the analytical database from becoming the place
-where all cleaning and recovery logic happens.
-
-------------------------------------------------------------------------
-
-# ⭐ 6. PostgreSQL --- Gold Data Warehouse
-
-PostgreSQL is the analytical serving layer.
-
-The Gold layer uses a **Star Schema**.
-
-![Star Schema](docs/images/03-star-schema.svg)
-
-## Why Star Schema?
-
-Because Power BI and analytical queries frequently ask questions such
-as:
-
--   How many crimes happened?
--   Which governorate has the most incidents?
--   What crime type is increasing?
--   How many incidents happened this month?
--   What is the daily crime trend?
--   Which locations have the highest activity?
-
-A Star Schema makes these analytical queries straightforward.
-
-------------------------------------------------------------------------
-
-# ⭐ Star Schema Design
-
-## Fact Table
-
-### `fact_crime`
-
-The fact table represents the **grain of the model**.
-
-> **One row = one crime incident/news-derived crime record.**
-
-Example:
-
-  Column             Meaning
-  ------------------ -----------------------
-  `crime_key`        Surrogate primary key
-  `date_key`         FK to date dimension
-  `crime_type_key`   FK to crime type
-  `location_key`     FK to location
-  `source_key`       FK to source
-  `victim_count`     Number of victims
-  `suspect_count`    Number of suspects
-  `incident_count`   Usually `1` per row
-
-The most important design decision is the **grain**.
-
-If the grain is unclear, the warehouse will eventually produce incorrect
-aggregations.
-
-------------------------------------------------------------------------
-
-## Dimension Tables
-
-### `dim_date`
-
-Contains calendar information.
-
-``` text
-date_key
-full_date
-day
-month
-quarter
-year
-```
-
-This allows Power BI to perform time-based analysis without repeatedly
-calculating calendar attributes.
-
-### `dim_crime_type`
-
-``` text
-crime_type_key
-crime_type
-category
-```
-
-Examples:
-
-``` text
-Theft
-Robbery
-Homicide
-Drug Trafficking
-...
-```
-
-### `dim_location`
-
-``` text
-location_key
-location
-city
-governorate
-```
-
-This supports geographical analysis.
-
-### `dim_source`
-
-``` text
-source_key
-source_name
-source_url
-```
-
-This preserves lineage back to the original source.
-
-------------------------------------------------------------------------
-
-# 🔄 Complete Data Flow
-
-![Data Flow](docs/images/02-data-flow.svg)
-
-### Step-by-step
-
-**1. Airflow triggers the DAG**
-
-↓
-
-**2. Python requests the MOI API**
-
-↓
-
-**3. Raw responses are written to Bronze**
-
-↓
-
-**4. PySpark/Python cleans and parses the data**
-
-↓
-
-**5. Structured records are written to Silver**
-
-↓
-
-**6. Silver data is loaded into PostgreSQL Gold**
-
-↓
-
-**7. Power BI reads the Gold layer**
-
-↓
-
-**8. Analysts explore dashboards and trends**
-
-------------------------------------------------------------------------
-
-# 🐳 Docker Architecture
-
-![Docker Topology](docs/images/04-docker-topology.svg)
-
-Docker is used to make the development environment reproducible.
-
-## Main containerized components
-
-``` text
-Docker Compose
-│
-├── Airflow
-│
-├── Data Pipeline / Scraper
-│
-└── PostgreSQL
-```
-
-Storage can be mounted through Docker volumes or connected to an
-object-storage implementation depending on the final deployment.
-
-### Important team rule
-
-Each service should own its own environment definition.
-
-For example:
-
-``` text
-service/
-├── Dockerfile
-├── requirements.txt
-└── src/
-```
-
-The final integration is handled through:
-
-``` text
-docker-compose.yml
-```
-
-This means a developer can work on a service without needing to
-understand every other service's internal code.
-
-------------------------------------------------------------------------
-
-# 🧩 Repository Structure
-
-Recommended structure:
-
-``` text
-crime-news-data-pipeline/
-│
-├── dags/
-│   └── crime_news_pipeline.py
-│
-├── services/
-│   └── ingestion/
-│       ├── Dockerfile
-│       ├── requirements.txt
-│       └── src/
-│
-├── processing/
-│   ├── jobs/
-│   ├── transformations/
-│   └── schemas/
-│
-├── warehouse/
-│   ├── ddl/
-│   ├── dimensions/
-│   └── facts/
-│
-├── storage/
-│   ├── bronze/
-│   └── silver/
-│
-├── infrastructure/
-│   └── postgres/
-│
+In the Airflow UI (`http://localhost:8080`):
+1. Add PostgreSQL connections `azure_pg` (admin role for Bronze/Staging/DW/Silver) and `azure_pg_team` (`team` role for Gold) with `{"sslmode": "require"}`.
+2. Add Airflow Variable `GROQ_API_KEY`.
+3. Create Pool `groq_pool` with `1` slot.
+4. Unpause `moi_bronze`, `moi_extract`, `moi_silver`, and `moi_gold`.
+
+---
+
+## Repository Structure
+
+<details>
+<summary><strong>📁 View Repository Structure</strong></summary>
+
+```text
+NHA-5-079/
+├── airflow/
+│   ├── docker-compose.yaml          # Airflow 3.3.2 Celery cluster, Redis, local metadata PG16
+│   ├── Dockerfile                   # Extends apache/airflow:3.3.2 with pipeline packages
+│   ├── requirements.txt             # Dependencies installed inside the Airflow image
+│   ├── dags/
+│   │   ├── moi_bronze.py            # DAG 1: scheduled daily scrape -> bronze.raw_news
+│   │   ├── moi_extract.py           # DAG 2: asset-triggered Groq LLM -> staging.extracted_news
+│   │   ├── moi_silver.py            # DAG 3: asset-triggered staging -> dw.* -> silver.*
+│   │   ├── moi_gold.py              # DAG 4: asset-triggered build_gold.sql + 6 checks
+│   │   ├── moi_lib/                 # Scraper client, v4 Groq extractor, DB & Asset definitions
+│   │   └── sql/                     # Bronze/Staging DDL, DW rebuild, Silver cleaning SQL
+│   └── scripts/                     # One-time helper for loading historical Bronze JSON files
+├── sql/
+│   └── build_gold.sql               # Builds the 7 Gold Star Schema tables, constraints, and repairs
+├── src/
+│   └── run_gold.py                  # Standalone CLI runner for sql/build_gold.sql
+├── dashboard/
+│   ├── app.py                       # Bilingual / Arabic RTL Streamlit observatory
+│   ├── charts.py                    # Plotly charts and CARTO Egypt governorate map
+│   ├── db.py                        # Separate cached Gold fact & bridge queries (10m TTL)
+│   └── labels.py                    # Governorate coordinates, AR/EN labels, and formatters
+├── tests/
+│   └── test_gold_quality.py         # pytest suite matching validate_gold() assertions
+├── ingestion/                       # Legacy standalone CLI & Dockerfile used for historical backfill
 ├── docs/
-│   └── images/
-│
-├── docker-compose.yml
-├── .env.example
-└── README.md
+│   ├── images/
+│   │   ├── moi_architecture.png     # System architecture diagram (+ editable .drawio source)
+│   │   ├── gold_star_schema.png     # Gold Star Schema ERD (+ editable .drawio source)
+│   │   ├── streamlit_overview.png   # Streamlit Observatory Overview screenshot
+│   │   └── streamlit_geography.png  # Streamlit Observatory Governorate map screenshot
+│   └── *.pdf                        # Planning, lecturer review, and requirements deliverables
+├── .env.example                     # PostgreSQL connection variable template
+└── requirements.txt                 # Local Python environment dependencies
 ```
 
-The exact structure can evolve, but responsibilities should remain
-separated.
+</details>
 
-------------------------------------------------------------------------
+---
 
-# 🔌 Component Responsibilities
+## Known Limitations & Next Steps
 
-  -----------------------------------------------------------------------
-  Component               Responsibility          Should NOT do
-  ----------------------- ----------------------- -----------------------
-  MOI API                 Provide source data     Transformation
+- **Groq free-tier rate ceiling:** Daily extraction caps at `30` articles per run (`moi_daily_llm_cap`), throttling multi-thousand article backfills without split API keys.
+- **High `dim_crime_type` cardinality (`1,781` rows):** Granular free-text `crime_subcategory` values sit alongside the core `crime_category` grouping; future normalization could consolidate sparse subcategories into fewer canonical groups.
+- **No formal precision/recall LLM benchmark:** Extraction quality is guarded through schema validation, null audits, and outlier rules rather than scored against a labeled evaluation sample.
+- **Full-table Silver/Gold rebuilds & live-DB tests:** `silver_clean.sql` and `build_gold.sql` drop and rebuild tables in seconds at ~2K rows, but would require incremental merges at larger scale; `pytest` also checks live Azure PostgreSQL directly without an isolated CI mock database yet.
 
-  Python Ingestion        Fetch + validate +      Analytics
-                          persist raw data        
+---
 
-  Bronze                  Preserve raw data       Business reporting
+## Team
 
-  Airflow                 Orchestrate tasks       Heavy transformation
+| Team Member | LinkedIn |
+| --- | --- |
+| **Ahmed Ali** | [linkedin.com/in/ahmedaliy](https://www.linkedin.com/in/ahmedaliy/) |
+| **Omar Elhadidi** | [linkedin.com/in/omar-elhadidi-de](https://www.linkedin.com/in/omar-elhadidi-de/) |
+| **Mahmoud Ibrahim** | [linkedin.com/in/eng--mahmoud-ibrahim](https://www.linkedin.com/in/eng--mahmoud-ibrahim/) |
+| **Shahd Hagag** | [linkedin.com/in/shahd-hagag-92a3a1328](https://www.linkedin.com/in/shahd-hagag-92a3a1328/) |
+| **Sondos Ahmed Habiba** | [linkedin.com/in/sondos-ahmed-habiba](https://www.linkedin.com/in/sondos-ahmed-habiba/) |
+| **Konoz Nashaat** | [linkedin.com/in/konoznashaat](https://www.linkedin.com/in/konoznashaat/) |
 
-  PySpark/Python          Transform data          Dashboarding
+---
 
-  Silver                  Store clean structured  User-facing analytics
-                          data                    
+## Data Source & Disclaimer
 
-  PostgreSQL              Serve Gold analytical   Raw ingestion dumping
-                          model                   
-
-  Star Schema             Organize analytical     Operational
-                          entities/measures       transactions
-
-  Power BI                Visualization +         Pipeline orchestration
-                          analysis                
-
-  Docker                  Reproducible            Data transformation
-                          environments            logic
-  -----------------------------------------------------------------------
-
-------------------------------------------------------------------------
-
-# 📊 Power BI Analytics
-
-Power BI sits **above PostgreSQL Gold**.
-
-``` text
-PostgreSQL
-    │
-    │ SQL
-    ▼
-Power BI
-    │
-    ├── Crime KPIs
-    ├── Crime trends
-    ├── Governorate comparison
-    ├── Crime-type distribution
-    ├── Daily / monthly analysis
-    └── Interactive filtering
-```
-
-### Important architectural rule
-
-Power BI should primarily consume the **Gold analytical model**, not raw
-Bronze data.
-
-That keeps business reporting separated from ingestion and
-transformation logic.
-
-------------------------------------------------------------------------
-
-# 🛡️ Data Quality
-
-A reliable pipeline needs more than successful execution.
-
-We should validate:
-
-``` text
-✓ Required fields exist
-✓ Dates are valid
-✓ Crime type is not unexpectedly empty
-✓ Location is normalized
-✓ Duplicate records are detected
-✓ Victim/suspect counts are valid
-✓ Source information is preserved
-✓ Record counts are reasonable
-```
-
-Airflow should be able to fail a run when critical quality checks fail.
-
-------------------------------------------------------------------------
-
-# 🔁 Reliability Strategy
-
-The pipeline should assume failure.
-
-### API failure
-
-``` text
-Request
-  ↓
-Timeout / Error
-  ↓
-Retry
-  ↓
-Success → Continue
-  ↓
-Repeated failure → Fail task + alert
-```
-
-### Processing failure
-
-Bronze data remains available, so the transformation can be rerun
-without necessarily requesting the source again.
-
-This is one of the main reasons the Medallion-style separation is
-valuable.
-
-------------------------------------------------------------------------
-
-# 🔐 Configuration & Secrets
-
-Secrets should never be hardcoded.
-
-Use environment variables:
-
-``` text
-MOI_API_URL=
-POSTGRES_HOST=
-POSTGRES_PORT=
-POSTGRES_DB=
-POSTGRES_USER=
-POSTGRES_PASSWORD=
-```
-
-Commit:
-
-``` text
-.env.example
-```
-
-Never commit:
-
-``` text
-.env
-```
-
-------------------------------------------------------------------------
-
-# 🌿 Git & Team Workflow
-
-Recommended workflow:
-
-``` text
-main
- │
- ├── feature/ingestion
- ├── feature/airflow
- ├── feature/processing
- ├── feature/warehouse
- └── feature/powerbi
-```
-
-Each developer works primarily on their assigned component.
-
-Before integration:
-
-``` text
-Code
- ↓
-Local Test
- ↓
-Docker Test
- ↓
-Pull Request
- ↓
-Review
- ↓
-Merge
- ↓
-Integration Test
-```
-
-------------------------------------------------------------------------
-
-# 🧠 Architecture Principles
-
-### 1. Preserve raw data
-
-Never make Bronze disposable just because Silver exists.
-
-### 2. Define the grain before designing the fact table
-
-The statement:
-
-> **One row represents what?**
-
-must have a precise answer.
-
-### 3. Airflow orchestrates
-
-Airflow should coordinate the pipeline rather than becoming a giant
-Python script.
-
-### 4. PostgreSQL is the Gold analytical serving layer
-
-Power BI gets a clean analytical model instead of raw data.
-
-### 5. Docker makes environments reproducible
-
-A developer should be able to start the stack without manually
-reproducing every dependency.
-
-### 6. Don't over-engineer
-
-We deliberately removed NGINX.
-
-We also should not introduce Kafka, Kubernetes, Redis, or another
-infrastructure component unless the project actually has a requirement
-that justifies it.
-
-### 7. Data lineage matters
-
-Every analytical record should ultimately be traceable back toward its
-source.
-
-------------------------------------------------------------------------
-
-# 🗺️ North Star --- One Page
-
-``` text
-                         ┌──────────────────────┐
-                         │    MOI NEWS API      │
-                         └──────────┬───────────┘
-                                    │
-                                    ▼
-                         ┌──────────────────────┐
-                         │   PYTHON INGESTION   │
-                         │ requests • retries   │
-                         └──────────┬───────────┘
-                                    │
-                                    ▼
-                         ┌──────────────────────┐
-                         │   BRONZE / RAW       │
-                         │       JSON           │
-                         └──────────┬───────────┘
-                                    │
-                         ┌──────────▼───────────┐
-                         │       AIRFLOW        │
-                         │    ORCHESTRATION     │
-                         └──────────┬───────────┘
-                                    │
-                                    ▼
-                         ┌──────────────────────┐
-                         │   PYSPARK / PYTHON   │
-                         │ CLEAN • PARSE • ETL  │
-                         └──────────┬───────────┘
-                                    │
-                                    ▼
-                         ┌──────────────────────┐
-                         │    SILVER / PARQUET  │
-                         │ STRUCTURED DATA      │
-                         └──────────┬───────────┘
-                                    │
-                                    ▼
-                    ┌───────────────────────────────┐
-                    │       POSTGRESQL GOLD         │
-                    │                               │
-                    │       ⭐ STAR SCHEMA          │
-                    │                               │
-                    │  FACT_CRIME + DIMENSIONS     │
-                    └───────────────┬───────────────┘
-                                    │
-                                    ▼
-                         ┌──────────────────────┐
-                         │       POWER BI       │
-                         │ ANALYSIS • DASHBOARD │
-                         └──────────┬───────────┘
-                                    │
-                                    ▼
-                         ┌──────────────────────┐
-                         │       END USERS      │
-                         │ Analysts / Security  │
-                         └──────────────────────┘
-```
-
-------------------------------------------------------------------------
-
-## 🚦 Architecture Change Rule
-
-This document is the project's **North Star**, not a prison.
-
-If the team wants to introduce a new component or change an existing
-one, answer three questions first:
-
-1.  **What problem does it solve?**
-2.  **Why can't the existing architecture solve that problem?**
-3.  **What new operational complexity does it introduce?**
-
-If those answers are weak, don't add the technology.
-
-------------------------------------------------------------------------
-
-## 🛠️ Tech Stack
-
-  Technology        Role
-  ----------------- ---------------------------------
-  Python            Ingestion + processing
-  Apache Airflow    Orchestration
-  PySpark           Distributed transformation
-  Parquet / Delta   Data Lake storage
-  PostgreSQL        Gold analytical warehouse
-  Star Schema       Dimensional modeling
-  Power BI          Analytics & visualization
-  Docker            Containerization
-  GitHub            Version control & collaboration
-
-------------------------------------------------------------------------
-
-## 📌 Project Status
-
-> Architecture baseline --- **North Star**
-
-Implementation will proceed layer-by-layer:
-
-``` text
-1. Repository + Git workflow
-2. Docker environment
-3. MOI API ingestion
-4. Bronze storage
-5. Airflow DAG
-6. Transformation / PySpark
-7. Silver storage
-8. PostgreSQL Star Schema
-9. Data loading + quality checks
-10. Power BI dashboards
-11. End-to-end integration
-```
-
-------------------------------------------------------------------------
-
-## 👥 Team
-
-**Data Engineering Project --- Ministry of Interior Crime News
-Analytics**
-
-Architecture maintained by the project team.
+This is an independent academic graduation project built under the **Digital Egypt Pioneers Initiative (DEPI)**. It collects and analyzes publicly available press releases published by Egypt's Ministry of Interior (`moi.gov.eg`) and is **not** an official system, publication, or endorsement of Egypt's Ministry of Interior.
