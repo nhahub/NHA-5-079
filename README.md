@@ -276,6 +276,7 @@ NHA-5-079/
 │   │   ├── gold_star_schema.png     # Gold Star Schema ERD (+ editable .drawio source)
 │   │   ├── streamlit_overview.png   # Streamlit Observatory Overview screenshot
 │   │   └── streamlit_geography.png  # Streamlit Observatory Governorate map screenshot
+│   ├── MOI_Crime_Analytics_Infographic.pdf  # 16:9 single-slide project infographic (+ .png)
 │   └── *.pdf                        # Planning, lecturer review, and requirements deliverables
 ├── .env.example                     # PostgreSQL connection variable template
 └── requirements.txt                 # Local Python environment dependencies
