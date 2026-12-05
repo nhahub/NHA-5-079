@@ -185,7 +185,23 @@ Six SQL checks run both automatically at the end of `moi_gold` inside [`validate
   - Executes two separate cached queries (`load_incidents` and `load_items`, `ttl=600s`) so item rows never double-count release or arrest metrics.
 
 ### 2. Power BI Executive Dashboard
-- Connects directly to all 7 `gold.*` tables in Azure PostgreSQL across 4 Arabic report pages backed by a dedicated DAX measures folder.
+- **Workbook:** [powerbi/moi_eg.pbix](powerbi/moi_eg.pbix) — connects directly to all 7 `gold.*` tables in Azure PostgreSQL across 4 Arabic report pages backed by dedicated `Table_Measures` DAX calculations.
+
+<div align="center">
+  <img src="powerbi/screenshots/01_overview.jpeg" width="48%" alt="Power BI Overview Page (النظرة العامة)">
+  <img src="powerbi/screenshots/02_geography_and_crimes.jpeg" width="48%" alt="Power BI Geography and Crimes Page (التحليل الجغرافي والجرائم)">
+  <p><em>Left: Overview (<code>النظرة العامة</code>). Right: Geography &amp; Crime Categories (<code>التحليل الجغرافي والجرائم</code>).</em></p>
+</div>
+
+<details>
+<summary><strong>View remaining Power BI pages (Seizures &amp; Police Stations)</strong></summary>
+<br>
+<div align="center">
+  <img src="powerbi/screenshots/03_seizures_and_campaigns.jpeg" width="48%" alt="Power BI Seizures and Campaigns Page (المضبوطات والحملات)">
+  <img src="powerbi/screenshots/04_police_stations_and_details.jpeg" width="48%" alt="Power BI Police Stations and Details Page (الاستكشاف التفصيلي وأقسام الشرطة)">
+  <p><em>Left: Seizures &amp; Campaigns (<code>المضبوطات والحملات</code>). Right: Police Stations &amp; Details (<code>الاستكشاف التفصيلي وأقسام الشرطة</code>).</em></p>
+</div>
+</details>
 
 ---
 
@@ -267,6 +283,9 @@ NHA-5-079/
 │   ├── charts.py                    # Plotly charts and CARTO Egypt governorate map
 │   ├── db.py                        # Separate cached Gold fact & bridge queries (10m TTL)
 │   └── labels.py                    # Governorate coordinates, AR/EN labels, and formatters
+├── powerbi/
+│   ├── moi_eg.pbix                  # 4-page Arabic Power BI Desktop report linked to gold.*
+│   └── screenshots/                 # Page previews for Overview, Geography, Seizures & Stations
 ├── tests/
 │   └── test_gold_quality.py         # pytest suite matching validate_gold() assertions
 ├── ingestion/                       # Legacy standalone CLI & Dockerfile used for historical backfill
