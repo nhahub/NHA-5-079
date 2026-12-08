@@ -127,6 +127,11 @@ flowchart LR
 | [`moi_silver`](airflow/dags/moi_silver.py) | Asset `staging_extracted_news` | `staging` -> `dw.*` -> `silver.*` | Runs `dw_rebuild.sql` + `silver_clean.sql`, checks `staging == dw == silver` counts, grants `SELECT` to `team` |
 | [`moi_gold`](airflow/dags/moi_gold.py) | Asset `silver_clean_star` | `silver.*` -> `gold.*` | Runs [sql/build_gold.sql](sql/build_gold.sql) as role `team` and fails the run if any Gold assertion fails |
 
+<div align="center">
+  <img src="docs/images/airflow_dags.png" width="100%" alt="Apache Airflow 3.3 Active DAGs UI">
+  <p><em>Live Apache Airflow 3.3 UI showing all four active DAGs (<code>moi_bronze</code> on daily cron plus <code>moi_extract</code>, <code>moi_silver</code>, and <code>moi_gold</code> triggered by Airflow Assets).</em></p>
+</div>
+
 ---
 
 ## Data Model & Gold Star Schema
@@ -144,6 +149,11 @@ Data moves across five PostgreSQL schemas with separate role permissions (`moi_c
 <div align="center">
   <img src="docs/images/gold_star_schema.png" width="100%" alt="Gold Layer Star Schema ERD">
   <p><em>Seven-table Gold Star Schema: <code>fact_incident</code>, <code>bridge_incident_item</code>, and five conformed dimensions.</em></p>
+</div>
+
+<div align="center">
+  <img src="docs/images/pgadmin_gold_warehouse.png" width="100%" alt="Azure PostgreSQL Medallion Schemas and Gold Fact Table in pgAdmin 4">
+  <p><em>Live Azure PostgreSQL warehouse in pgAdmin 4 showing the Medallion schemas (<code>bronze</code>, <code>staging</code>, <code>dw</code>, <code>silver</code>, <code>gold</code>) and <code>gold.fact_incident</code> query results.</em></p>
 </div>
 
 ### Grain, Dimensions, and Anti-Fanout Rule
@@ -291,10 +301,12 @@ NHA-5-079/
 ├── ingestion/                       # Legacy standalone CLI & Dockerfile used for historical backfill
 ├── docs/
 │   ├── images/
-│   │   ├── moi_architecture.png     # System architecture diagram (+ editable .drawio source)
-│   │   ├── gold_star_schema.png     # Gold Star Schema ERD (+ editable .drawio source)
-│   │   ├── streamlit_overview.png   # Streamlit Observatory Overview screenshot
-│   │   └── streamlit_geography.png  # Streamlit Observatory Governorate map screenshot
+│   │   ├── moi_architecture.png       # System architecture diagram (+ editable .drawio source)
+│   │   ├── gold_star_schema.png       # Gold Star Schema ERD (+ editable .drawio source)
+│   │   ├── airflow_dags.png           # Live Apache Airflow 3.3 active DAGs screenshot
+│   │   ├── pgadmin_gold_warehouse.png # Live Azure PostgreSQL Medallion & Gold table screenshot
+│   │   ├── streamlit_overview.png     # Streamlit Observatory Overview screenshot
+│   │   └── streamlit_geography.png    # Streamlit Observatory Governorate map screenshot
 │   ├── infographic/
 │   │   └── MOI_Crime_Analytics_Infographic.pdf  # 16:9 single-slide project infographic (+ .png)
 │   └── *.pdf                        # Phase 1-7 project documentation deliverables
