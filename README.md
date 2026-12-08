@@ -103,7 +103,7 @@ This pipeline automates scraping, LLM structuring, Arabic text cleaning, unit/cu
 - **LLM extraction instead of regex:** Arabic press releases vary in phrasing, punctuation, and how drugs, locations, and suspect roles appear. Structured LLM prompting (`v4`) plus schema checks handles phrasing variety far more reliably than regex rules.
 - **Raw text in `bronze` + JSONB in `staging` before relational unpacking:** Saving raw articles in `bronze.raw_news` and raw LLM JSON in `staging.extracted_news` lets us rebuild SQL normalization or re-run failed records without re-scraping `moi.gov.eg`.
 - **Separate bridge table (`bridge_incident_item`) for seizures:** A single MOI release frequently lists multiple seized narcotics, weapons, or vehicles. Isolating items in a bridge table prevents join multiplication on arrest counts, deaths, and EGP values.
-- **Four-DAG Airflow pipeline (scheduled ingestion + asset-triggered downstream):** Separating fetch, LLM extraction, Silver cleaning, and Gold modeling isolates failure boundaries—for instance, hitting Groq's daily free limit skips remaining articles cleanly without corrupting Bronze or Silver.
+- **Four-DAG Airflow pipeline (scheduled ingestion + asset-triggered downstream):** Separating fetch, LLM extraction, Silver cleaning, and Gold modeling isolates failure boundaries; for instance, hitting Groq's daily free limit skips remaining articles cleanly without corrupting Bronze or Silver.
 - **PostgreSQL SQL transforms instead of Spark:** On the current dataset (`2,095` Silver releases / `4,381` seized item rows), rebuilding Silver and Gold in PostgreSQL SQL completes in under a second (`~0.2–0.5s` observed) without cluster overhead.
 
 ---
@@ -169,7 +169,7 @@ Six SQL checks run both automatically at the end of `moi_gold` inside [`validate
 | Weight outliers | Drug `quantity_kg` free of 1,000x ton/gram errors | `< 50,000 kg` per item row | Max `4,000.00 kg` |
 | Financial cleanup | No fake-zero EGP rows and no billion-scale Arabic comma errors | `0` zeros and `< 5,000,000,000 EGP` | `0` zeros, max `1.4B EGP` |
 
-> **Scope of validation:** Here, "verified" means a press release passed automated criminal-event classification (`is_criminal_incident = TRUE`, excluding `administrative` and `rumor_denial`) and SQL quality checks—not independent field verification of police reports.
+> **Scope of validation:** Here, "verified" means a press release passed automated criminal-event classification (`is_criminal_incident = TRUE`, excluding `administrative` and `rumor_denial`) and SQL quality checks, not independent field verification of police reports.
 
 ---
 
@@ -185,7 +185,7 @@ Six SQL checks run both automatically at the end of `moi_gold` inside [`validate
   - Executes two separate cached queries (`load_incidents` and `load_items`, `ttl=600s`) so item rows never double-count release or arrest metrics.
 
 ### 2. Power BI Executive Dashboard
-- **Workbook:** [powerbi/moi_eg.pbix](powerbi/moi_eg.pbix) — connects directly to all 7 `gold.*` tables in Azure PostgreSQL across 4 Arabic report pages backed by dedicated `Table_Measures` DAX calculations.
+- **Workbook:** [powerbi/moi_eg.pbix](powerbi/moi_eg.pbix) connects directly to all 7 `gold.*` tables in Azure PostgreSQL across 4 Arabic report pages backed by dedicated `Table_Measures` DAX calculations.
 
 <div align="center">
   <img src="powerbi/screenshots/01_overview.jpeg" width="48%" alt="Power BI Overview Page (النظرة العامة)">

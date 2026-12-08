@@ -1,4 +1,4 @@
-"""MOI Criminal Releases Observatory — Editorial Egyptian Analytics Dashboard."""
+"""MOI Criminal Releases Observatory: Editorial Egyptian Analytics Dashboard."""
 
 from __future__ import annotations
 
@@ -1157,9 +1157,9 @@ def main() -> None:
                 {
                     "الفئة" if is_ar else "الفئة · Category": linked[item_cat_col],
                     "الصنف" if is_ar else "الصنف · Item": linked["item_type_clean"].fillna(""),
-                    "الكمية" if is_ar else "الكمية · Qty": linked["quantity"].apply(lambda v: f"{v:,.2f}" if pd.notna(v) else "—"),
-                    "الوحدة" if is_ar else "الوحدة · Unit": linked["unit_clean"].fillna("—"),
-                    "الوزن (كجم)" if is_ar else "الوزن · kg": linked["quantity_kg"].apply(lambda v: f"{v:,.2f}" if pd.notna(v) else "—"),
+                    "الكمية" if is_ar else "الكمية · Qty": linked["quantity"].apply(lambda v: f"{v:,.2f}" if pd.notna(v) else "-"),
+                    "الوحدة" if is_ar else "الوحدة · Unit": linked["unit_clean"].fillna("-"),
+                    "الوزن (كجم)" if is_ar else "الوزن · kg": linked["quantity_kg"].apply(lambda v: f"{v:,.2f}" if pd.notna(v) else "-"),
                 }
             )
             st.dataframe(linked_view, width="stretch", hide_index=True)
