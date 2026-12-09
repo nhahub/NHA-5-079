@@ -104,7 +104,7 @@ This pipeline automates scraping, LLM structuring, Arabic text cleaning, unit/cu
 - **Raw text in `bronze` + JSONB in `staging` before relational unpacking:** Saving raw articles in `bronze.raw_news` and raw LLM JSON in `staging.extracted_news` lets us rebuild SQL normalization or re-run failed records without re-scraping `moi.gov.eg`.
 - **Separate bridge table (`bridge_incident_item`) for seizures:** A single MOI release frequently lists multiple seized narcotics, weapons, or vehicles. Isolating items in a bridge table prevents join multiplication on arrest counts, deaths, and EGP values.
 - **Four-DAG Airflow pipeline (scheduled ingestion + asset-triggered downstream):** Separating fetch, LLM extraction, Silver cleaning, and Gold modeling isolates failure boundaries; for instance, hitting Groq's daily free limit skips remaining articles cleanly without corrupting Bronze or Silver.
-- **PostgreSQL SQL transforms instead of Spark:** On the current dataset (`2,095` Silver releases / `4,381` seized item rows), rebuilding Silver and Gold in PostgreSQL SQL completes in under a second (`~0.2–0.5s` observed) without cluster overhead.
+- **PostgreSQL SQL transforms instead of Spark:** On the current dataset (`2,172` Silver releases / `4,581` seized item rows as of `2026-12-09`), rebuilding Silver and Gold in PostgreSQL SQL completes in under a second (`~0.2–0.5s` observed) without cluster overhead.
 
 ---
 
@@ -158,10 +158,12 @@ Data moves across five PostgreSQL schemas with separate role permissions (`moi_c
 
 ### Grain, Dimensions, and Anti-Fanout Rule
 
-- **Fact table (`gold.fact_incident`, `1,829` rows):** Grain is **one row per verified criminal MOI press release** (`1:1` unique `news_key`, filtered to `is_criminal_incident = TRUE` and excluding `administrative` and `rumor_denial` event types). Holds casualty/arrest counts and cleaned `financial_value` (`is_financial_corrected`).
-- **Bridge table (`gold.bridge_incident_item`, `4,381` rows):** Grain is **one seized item row per press release**. Converts Arabic tons/kg/grams into standardized `quantity_kg` and flags repairs with `is_unit_corrected`.
-- **Dimensions (`5` tables):** `dim_date` (`517` rows), `dim_location` (`433` rows with `police_station_clean`), `dim_event` (`7` rows), `dim_item` (`1,196` rows, joined via the bridge only), and `dim_crime_type` (`1,781` rows).
-  - *Note on `dim_crime_type` cardinality:* While `crime_category` uses a controlled classification (mapped cleanly into 6 core Arabic categories + category codes in Silver), `dim_crime_type` inherits unique combinations of `(crime_category, crime_subcategory, crime_type)` including granular Arabic subcategories from `dw.dim_crime_type` and secondary offenses (`1,781` rows across `2,095` releases).
+*(Row counts below reflect the live Azure warehouse on `2026-12-09` and grow automatically via daily `moi_bronze` -> `moi_gold` runs.)*
+
+- **Fact table (`gold.fact_incident`, `1,900` rows):** Grain is **one row per verified criminal MOI press release** (`1:1` unique `news_key`, filtered to `is_criminal_incident = TRUE` and excluding `administrative` and `rumor_denial` event types). Holds casualty/arrest counts and cleaned `financial_value` (`is_financial_corrected`).
+- **Bridge table (`gold.bridge_incident_item`, `4,581` rows):** Grain is **one seized item row per press release**. Converts Arabic tons/kg/grams into standardized `quantity_kg` and flags repairs with `is_unit_corrected`.
+- **Dimensions (`5` tables):** `dim_date` (`537` rows), `dim_location` (`444` rows with `police_station_clean`), `dim_event` (`7` rows), `dim_item` (`1,231` rows, joined via the bridge only), and `dim_crime_type` (`1,846` rows).
+  - *Note on `dim_crime_type` cardinality:* While `crime_category` uses a controlled classification (mapped cleanly into 6 core Arabic categories + category codes in Silver), `dim_crime_type` inherits unique combinations of `(crime_category, crime_subcategory, crime_type)` including granular Arabic subcategories from `dw.dim_crime_type` and secondary offenses (`1,846` rows across `2,172` releases).
 - **Anti-fanout rule:** Because `fact_incident` -> `bridge_incident_item` is `1 : N`, release counts, arrests, deaths, and EGP values must always be summed from `gold.fact_incident` alone without joining `gold.bridge_incident_item`.
 
 ---
@@ -170,9 +172,9 @@ Data moves across five PostgreSQL schemas with separate role permissions (`moi_c
 
 Six SQL checks run both automatically at the end of `moi_gold` inside [`validate_gold()`](airflow/dags/moi_gold.py) and via `pytest` in [`tests/test_gold_quality.py`](tests/test_gold_quality.py):
 
-| Check | What It Verifies | Enforced Threshold | Observed Live Value (`2026-12-01`) |
+| Check | What It Verifies | Enforced Threshold | Observed Live Value (`2026-12-09`) |
 | --- | --- | --- | --- |
-| Gold completeness | Gold fact rows sit within expected bounds with zero NULL keys | `>= 1,500` and `<=` Silver count | `1,829` rows, `0` NULL `date_key`/`news_key` |
+| Gold completeness | Gold fact rows sit within expected bounds with zero NULL keys | `>= 1,500` and `<=` Silver count | `1,900` rows, `0` NULL `date_key`/`news_key` |
 | Non-criminal leaks | Zero `administrative` or `rumor_denial` rows in `gold.fact_incident` | `== 0` | `0` leaks |
 | Grain uniqueness | Every `news_key` appears once in `gold.fact_incident` | `0` duplicates | `0` duplicates |
 | Unit normalization | Unnormalized Arabic unit spellings eliminated from `unit_clean` | `0` raw variants | `0` raw variants |
@@ -309,6 +311,8 @@ NHA-5-079/
 │   │   └── streamlit_geography.png    # Streamlit Observatory Governorate map screenshot
 │   ├── infographic/
 │   │   └── MOI_Crime_Analytics_Infographic.pdf  # 16:9 single-slide project infographic (+ .png)
+│   ├── presentation/
+│   │   └── MOI_Crime_Analytics_Presentation.pdf # Final graduation defense slide deck (+ .pptx)
 │   └── *.pdf                        # Phase 1-7 project documentation deliverables
 ├── .env.example                     # PostgreSQL connection variable template
 └── requirements.txt                 # Local Python environment dependencies
@@ -321,7 +325,7 @@ NHA-5-079/
 ## Known Limitations & Next Steps
 
 - **Groq free-tier rate ceiling:** Daily extraction caps at `30` articles per run (`moi_daily_llm_cap`), throttling multi-thousand article backfills without split API keys.
-- **High `dim_crime_type` cardinality (`1,781` rows):** Granular free-text `crime_subcategory` values sit alongside the core `crime_category` grouping; future normalization could consolidate sparse subcategories into fewer canonical groups.
+- **High `dim_crime_type` cardinality (`1,846` rows):** Granular free-text `crime_subcategory` values sit alongside the core `crime_category` grouping; future normalization could consolidate sparse subcategories into fewer canonical groups.
 - **No formal precision/recall LLM benchmark:** Extraction quality is guarded through schema validation, null audits, and outlier rules rather than scored against a labeled evaluation sample.
 - **Full-table Silver/Gold rebuilds & live-DB tests:** `silver_clean.sql` and `build_gold.sql` drop and rebuild tables in seconds at ~2K rows, but would require incremental merges at larger scale; `pytest` also checks live Azure PostgreSQL directly without an isolated CI mock database yet.
 
